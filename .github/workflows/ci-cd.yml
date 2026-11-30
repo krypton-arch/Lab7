@@ -25,7 +25,6 @@ permissions:
 
 env:
   NODE_VERSION: "22"
-  IMAGE_NAME: ghcr.io/${{ github.repository }}
 
 jobs:
   lint-and-test:
@@ -61,6 +60,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.meta.outputs.version }}
+      image: ${{ steps.meta.outputs.image }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -70,9 +70,12 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
 
-      - name: Compute release version
+      - name: Compute release metadata
         id: meta
-        run: echo "version=1.0.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "version=1.0.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+          IMAGE_LOWER=$(echo "ghcr.io/${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
+          echo "image=${IMAGE_LOWER}" >> "$GITHUB_OUTPUT"
 
       - name: Build distribution bundle
         env:
@@ -103,8 +106,8 @@ jobs:
           context: .
           push: ${{ github.event_name != 'pull_request' }}
           tags: |
-            ${{ env.IMAGE_NAME }}:${{ steps.meta.outputs.version }}
-            ${{ env.IMAGE_NAME }}:latest
+            ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.version }}
+            ${{ steps.meta.outputs.image }}:latest
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -136,10 +139,20 @@ jobs:
           name: dist-artifact
           path: dist/
 
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull built image
+        run: docker pull "${{ needs.build.outputs.image }}:${{ needs.build.outputs.version }}"
+
       - name: Deploy and verify staging service
         run: |
           chmod +x deploy/deploy.sh
-          DEPLOY_MODE=docker IMAGE_NAME="${{ env.IMAGE_NAME }}" \
+          DEPLOY_MODE=docker IMAGE_NAME="${{ needs.build.outputs.image }}" \
             bash deploy/deploy.sh staging "${{ needs.build.outputs.version }}"
 
       - name: Smoke test staging endpoints
@@ -174,10 +187,20 @@ jobs:
           name: dist-artifact
           path: dist/
 
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull built image
+        run: docker pull "${{ needs.build.outputs.image }}:${{ needs.build.outputs.version }}"
+
       - name: Deploy and verify production service
         run: |
           chmod +x deploy/deploy.sh
-          DEPLOY_MODE=docker IMAGE_NAME="${{ env.IMAGE_NAME }}" \
+          DEPLOY_MODE=docker IMAGE_NAME="${{ needs.build.outputs.image }}" \
             bash deploy/deploy.sh production "${{ needs.build.outputs.version }}"
 
       - name: Smoke test production endpoints
